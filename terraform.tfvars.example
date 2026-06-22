@@ -1,0 +1,41 @@
+# =============================================================================
+# Example terraform.tfvars — copy to terraform.tfvars and customize
+# =============================================================================
+
+# --- Schedule ---
+start_schedule_expression = "cron(0 7 ? * MON-FRI *)"   # 07:00 Mon-Fri
+stop_schedule_expression  = "cron(0 19 ? * MON-FRI *)"  # 19:00 Mon-Fri
+schedule_timezone         = "Africa/Johannesburg"
+
+# --- Resource Targeting ---
+schedule_tag_key   = "Schedule"
+schedule_tag_value = "office-hours"
+override_tag_key   = "KeepRunning"
+
+# --- Resource Toggles ---
+enable_ec2        = true
+enable_rds        = true
+enable_redshift   = true
+enable_eks        = true
+enable_opensearch = true
+
+# --- EKS Configuration ---
+eks_cluster_name         = "my-nonprod-cluster"
+eks_node_group_name      = "my-nodegroup"
+eks_desired_size_running = 3
+eks_min_size_running     = 2
+eks_max_size_running     = 5
+eks_desired_size_stopped = 0
+eks_min_size_stopped     = 0
+
+# --- OpenSearch ---
+opensearch_domain_name = "my-nonprod-domain"
+
+# --- Notifications ---
+notification_email              = "team@example.com"
+enable_pre_shutdown_notification = true
+pre_shutdown_minutes            = 15
+
+# --- Environment ---
+environment  = "non-prod"
+project_name = "resource-scheduler"
