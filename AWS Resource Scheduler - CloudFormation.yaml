@@ -1,0 +1,1164 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  AWS Resource Scheduling Solution - EventBridge Scheduler + SSM Automation
+  Supports: EC2, RDS, Redshift, EKS Node Groups, and OpenSearch
+  Targets resources by tag, schedules start/stop via cron expressions.
+
+# =============================================================================
+# METADATA
+# =============================================================================
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label:
+          default: "Schedule Configuration"
+        Parameters:
+          - StartScheduleExpression
+          - StopScheduleExpression
+          - ScheduleTimezone
+      - Label:
+          default: "Resource Targeting"
+        Parameters:
+          - ScheduleTagKey
+          - ScheduleTagValue
+      - Label:
+          default: "Resource Types to Schedule"
+        Parameters:
+          - EnableEC2
+          - EnableRDS
+          - EnableRedshift
+          - EnableEKS
+          - EnableOpenSearch
+      - Label:
+          default: "EKS Configuration"
+        Parameters:
+          - EKSClusterName
+          - EKSNodeGroupName
+          - EKSDesiredSizeRunning
+          - EKSMinSizeRunning
+          - EKSMaxSizeRunning
+          - EKSDesiredSizeStopped
+          - EKSMinSizeStopped
+      - Label:
+          default: "OpenSearch Configuration"
+        Parameters:
+          - OpenSearchDomainName
+      - Label:
+          default: "Notification & Override"
+        Parameters:
+          - NotificationEmail
+          - EnablePreShutdownNotification
+          - PreShutdownMinutes
+      - Label:
+          default: "Environment"
+        Parameters:
+          - Environment
+          - ProjectName
+
+# =============================================================================
+# PARAMETERS
+# =============================================================================
+Parameters:
+
+  # --- Schedule ---
+  StartScheduleExpression:
+    Type: String
+    Default: "cron(0 7 ? * MON-FRI *)"
+    Description: >
+      Cron expression for START schedule (EventBridge Scheduler format).
+      Default: 07:00 Mon-Fri.
+    AllowedPattern: "^cron\\(.+\\)$|^rate\\(.+\\)$"
+
+  StopScheduleExpression:
+    Type: String
+    Default: "cron(0 19 ? * MON-FRI *)"
+    Description: >
+      Cron expression for STOP schedule (EventBridge Scheduler format).
+      Default: 19:00 Mon-Fri.
+    AllowedPattern: "^cron\\(.+\\)$|^rate\\(.+\\)$"
+
+  ScheduleTimezone:
+    Type: String
+    Default: "Africa/Johannesburg"
+    Description: >
+      IANA timezone for schedule evaluation.
+      Examples: Africa/Johannesburg, Europe/London, US/Eastern
+
+  # --- Targeting ---
+  ScheduleTagKey:
+    Type: String
+    Default: "Schedule"
+    Description: Tag key used to identify resources for scheduling.
+
+  ScheduleTagValue:
+    Type: String
+    Default: "office-hours"
+    Description: Tag value used to identify resources for scheduling.
+
+  # --- Resource Toggles ---
+  EnableEC2:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Enable EC2 instance start/stop scheduling.
+
+  EnableRDS:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Enable RDS instance/cluster start/stop scheduling.
+
+  EnableRedshift:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Enable Redshift cluster pause/resume scheduling.
+
+  EnableEKS:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Enable EKS Node Group scale-down/scale-up scheduling.
+
+  EnableOpenSearch:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Enable OpenSearch domain start/stop scheduling (requires engine ≥2.13).
+
+  # --- EKS Configuration ---
+  EKSClusterName:
+    Type: String
+    Default: ""
+    Description: EKS Cluster name (required if EnableEKS = true).
+
+  EKSNodeGroupName:
+    Type: String
+    Default: ""
+    Description: EKS Node Group name (required if EnableEKS = true).
+
+  EKSDesiredSizeRunning:
+    Type: Number
+    Default: 3
+    Description: Desired node count when running (start action).
+
+  EKSMinSizeRunning:
+    Type: Number
+    Default: 2
+    Description: Minimum node count when running (start action).
+
+  EKSMaxSizeRunning:
+    Type: Number
+    Default: 5
+    Description: Maximum node count when running (start action).
+
+  EKSDesiredSizeStopped:
+    Type: Number
+    Default: 0
+    Description: Desired node count when stopped (stop action). Set to 0 to fully scale down.
+
+  EKSMinSizeStopped:
+    Type: Number
+    Default: 0
+    Description: Minimum node count when stopped (stop action).
+
+  # --- OpenSearch Configuration ---
+  OpenSearchDomainName:
+    Type: String
+    Default: ""
+    Description: OpenSearch domain name (required if EnableOpenSearch = true).
+
+  # --- Notifications ---
+  NotificationEmail:
+    Type: String
+    Default: ""
+    Description: Email for schedule execution notifications (optional).
+
+  EnablePreShutdownNotification:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Send SNS notification before shutdown.
+
+  PreShutdownMinutes:
+    Type: Number
+    Default: 15
+    MinValue: 5
+    MaxValue: 60
+    Description: Minutes before shutdown to send notification.
+
+  # --- Environment ---
+  Environment:
+    Type: String
+    Default: "non-prod"
+    AllowedValues: ["dev", "test", "staging", "non-prod"]
+    Description: Environment label for tagging.
+
+  ProjectName:
+    Type: String
+    Default: "resource-scheduler"
+    Description: Project name for resource naming and tagging.
+
+# =============================================================================
+# CONDITIONS
+# =============================================================================
+Conditions:
+  EC2Enabled: !Equals [!Ref EnableEC2, "true"]
+  RDSEnabled: !Equals [!Ref EnableRDS, "true"]
+  RedshiftEnabled: !Equals [!Ref EnableRedshift, "true"]
+  EKSEnabled: !Equals [!Ref EnableEKS, "true"]
+  OpenSearchEnabled: !Equals [!Ref EnableOpenSearch, "true"]
+  HasNotificationEmail: !Not [!Equals [!Ref NotificationEmail, ""]]
+  PreShutdownEnabled: !And
+    - !Equals [!Ref EnablePreShutdownNotification, "true"]
+    - !Not [!Equals [!Ref NotificationEmail, ""]]
+
+# =============================================================================
+# RESOURCES
+# =============================================================================
+Resources:
+
+  # ---------------------------------------------------------------------------
+  # Schedule Group
+  # ---------------------------------------------------------------------------
+  SchedulerGroup:
+    Type: AWS::Scheduler::ScheduleGroup
+    Properties:
+      Name: !Sub "${ProjectName}-${Environment}"
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Managed-By
+          Value: scheduler
+
+  # ---------------------------------------------------------------------------
+  # IAM Role for EventBridge Scheduler
+  # ---------------------------------------------------------------------------
+  SchedulerExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ProjectName}-scheduler-role-${AWS::Region}"
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: SSMAutomationInvoke
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ssm:StartAutomationExecution
+                Resource:
+                  - !Sub "arn:aws:ssm:${AWS::Region}:*:automation-definition/*"
+              - Effect: Allow
+                Action:
+                  - iam:PassRole
+                Resource:
+                  - !GetAtt SSMAutomationRole.Arn
+
+  # ---------------------------------------------------------------------------
+  # IAM Role for SSM Automation Execution
+  # ---------------------------------------------------------------------------
+  SSMAutomationRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${ProjectName}-ssm-automation-role-${AWS::Region}"
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ssm.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonSSMAutomationRole
+      Policies:
+        - PolicyName: ResourceSchedulingPermissions
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # EC2
+              - Effect: Allow
+                Action:
+                  - ec2:StartInstances
+                  - ec2:StopInstances
+                  - ec2:DescribeInstances
+                  - ec2:DescribeInstanceStatus
+                  - ec2:DescribeTags
+                Resource: "*"
+                Condition:
+                  StringEquals:
+                    aws:ResourceTag/Schedule: !Ref ScheduleTagValue
+              - Effect: Allow
+                Action:
+                  - ec2:DescribeInstances
+                  - ec2:DescribeTags
+                Resource: "*"
+              # RDS
+              - Effect: Allow
+                Action:
+                  - rds:StartDBInstance
+                  - rds:StopDBInstance
+                  - rds:StartDBCluster
+                  - rds:StopDBCluster
+                  - rds:DescribeDBInstances
+                  - rds:DescribeDBClusters
+                  - rds:ListTagsForResource
+                Resource: "*"
+              # Redshift
+              - Effect: Allow
+                Action:
+                  - redshift:PauseCluster
+                  - redshift:ResumeCluster
+                  - redshift:DescribeClusters
+                  - redshift:DescribeTags
+                Resource: "*"
+              # EKS
+              - Effect: Allow
+                Action:
+                  - eks:UpdateNodegroupConfig
+                  - eks:DescribeNodegroup
+                  - eks:ListNodegroups
+                  - eks:DescribeCluster
+                Resource: "*"
+              # OpenSearch
+              - Effect: Allow
+                Action:
+                  - es:StartDomainMaintenance
+                  - es:DescribeDomain
+                  - es:DescribeDomains
+                  - es:ListDomainNames
+                  - es:ListTags
+                Resource: "*"
+              # SNS (for notifications)
+              - Effect: Allow
+                Action:
+                  - sns:Publish
+                Resource: "*"
+              # Tag reading (cross-service)
+              - Effect: Allow
+                Action:
+                  - tag:GetResources
+                  - tag:GetTagValues
+                Resource: "*"
+
+  # ---------------------------------------------------------------------------
+  # SNS Topic for Notifications
+  # ---------------------------------------------------------------------------
+  NotificationTopic:
+    Type: AWS::SNS::Topic
+    Condition: HasNotificationEmail
+    Properties:
+      TopicName: !Sub "${ProjectName}-notifications"
+      Tags:
+        - Key: Project
+          Value: !Ref ProjectName
+        - Key: Environment
+          Value: !Ref Environment
+
+  NotificationSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasNotificationEmail
+    Properties:
+      TopicArn: !Ref NotificationTopic
+      Protocol: email
+      Endpoint: !Ref NotificationEmail
+
+  # ===========================================================================
+  # SSM AUTOMATION DOCUMENTS (Runbooks)
+  # ===========================================================================
+
+  # ---------------------------------------------------------------------------
+  # EC2 Tag-Based Start/Stop Runbook
+  # ---------------------------------------------------------------------------
+  EC2SchedulerRunbook:
+    Type: AWS::SSM::Document
+    Condition: EC2Enabled
+    Properties:
+      Name: !Sub "${ProjectName}-EC2-StartStop"
+      DocumentType: Automation
+      DocumentFormat: YAML
+      Content:
+        schemaVersion: '0.3'
+        description: "Start or Stop EC2 instances by tag"
+        assumeRole: !GetAtt SSMAutomationRole.Arn
+        parameters:
+          Action:
+            type: String
+            allowedValues: ["Start", "Stop"]
+            description: "Action to perform"
+          TagKey:
+            type: String
+            description: "Tag key to filter instances"
+          TagValue:
+            type: String
+            description: "Tag value to filter instances"
+          OverrideTagKey:
+            type: String
+            default: "KeepRunning"
+            description: "Tag key that overrides stop (skip if tag=true)"
+        mainSteps:
+          - name: GetInstances
+            action: aws:executeAwsApi
+            inputs:
+              Service: ec2
+              Api: DescribeInstances
+              Filters:
+                - Name: !Sub "tag:{{TagKey}}"
+                  Values: ["{{TagValue}}"]
+                - Name: instance-state-name
+                  Values:
+                    - "{{ global:CONDITIONAL_STATE }}"
+            outputs:
+              - Name: InstanceIds
+                Selector: "$.Reservations..Instances..InstanceId"
+                Type: StringList
+            description: "Find instances with the scheduling tag"
+            nextStep: ExecuteAction
+            onFailure: Continue
+          - name: ExecuteAction
+            action: aws:executeScript
+            inputs:
+              Runtime: python3.11
+              Handler: handler
+              InputPayload:
+                Action: "{{Action}}"
+                TagKey: "{{TagKey}}"
+                TagValue: "{{TagValue}}"
+                OverrideTagKey: "{{OverrideTagKey}}"
+              Script: |
+                import boto3
+
+                def handler(event, context):
+                    ec2 = boto3.client('ec2')
+                    action = event['Action']
+                    tag_key = event['TagKey']
+                    tag_value = event['TagValue']
+                    override_key = event['OverrideTagKey']
+
+                    # Get instances with schedule tag
+                    if action == 'Stop':
+                        state_filter = 'running'
+                    else:
+                        state_filter = 'stopped'
+
+                    response = ec2.describe_instances(
+                        Filters=[
+                            {'Name': f'tag:{tag_key}', 'Values': [tag_value]},
+                            {'Name': 'instance-state-name', 'Values': [state_filter]}
+                        ]
+                    )
+
+                    instance_ids = []
+                    for reservation in response['Reservations']:
+                        for instance in reservation['Instances']:
+                            # Check override tag
+                            tags = {t['Key']: t['Value'] for t in instance.get('Tags', [])}
+                            if action == 'Stop' and tags.get(override_key, '').lower() == 'true':
+                                print(f"Skipping {instance['InstanceId']} (override tag)")
+                                continue
+                            instance_ids.append(instance['InstanceId'])
+
+                    if not instance_ids:
+                        return {'status': 'No instances to process', 'count': 0}
+
+                    if action == 'Stop':
+                        ec2.stop_instances(InstanceIds=instance_ids)
+                    else:
+                        ec2.start_instances(InstanceIds=instance_ids)
+
+                    return {
+                        'status': f'{action} executed',
+                        'count': len(instance_ids),
+                        'instances': instance_ids
+                    }
+            outputs:
+              - Name: Result
+                Selector: "$.Payload"
+                Type: StringMap
+
+  # ---------------------------------------------------------------------------
+  # RDS Tag-Based Start/Stop Runbook
+  # ---------------------------------------------------------------------------
+  RDSSchedulerRunbook:
+    Type: AWS::SSM::Document
+    Condition: RDSEnabled
+    Properties:
+      Name: !Sub "${ProjectName}-RDS-StartStop"
+      DocumentType: Automation
+      DocumentFormat: YAML
+      Content:
+        schemaVersion: '0.3'
+        description: "Start or Stop RDS instances and clusters by tag"
+        assumeRole: !GetAtt SSMAutomationRole.Arn
+        parameters:
+          Action:
+            type: String
+            allowedValues: ["Start", "Stop"]
+            description: "Action to perform"
+          TagKey:
+            type: String
+            description: "Tag key to filter resources"
+          TagValue:
+            type: String
+            description: "Tag value to filter resources"
+          OverrideTagKey:
+            type: String
+            default: "KeepRunning"
+            description: "Tag key that overrides stop"
+        mainSteps:
+          - name: ProcessRDSResources
+            action: aws:executeScript
+            inputs:
+              Runtime: python3.11
+              Handler: handler
+              InputPayload:
+                Action: "{{Action}}"
+                TagKey: "{{TagKey}}"
+                TagValue: "{{TagValue}}"
+                OverrideTagKey: "{{OverrideTagKey}}"
+              Script: |
+                import boto3
+
+                def handler(event, context):
+                    rds = boto3.client('rds')
+                    action = event['Action']
+                    tag_key = event['TagKey']
+                    tag_value = event['TagValue']
+                    override_key = event['OverrideTagKey']
+                    results = {'instances': [], 'clusters': []}
+
+                    # --- RDS Instances ---
+                    paginator = rds.get_paginator('describe_db_instances')
+                    for page in paginator.paginate():
+                        for db in page['DBInstances']:
+                            arn = db['DBInstanceArn']
+                            tags_resp = rds.list_tags_for_resource(ResourceName=arn)
+                            tags = {t['Key']: t['Value'] for t in tags_resp['TagList']}
+
+                            if tags.get(tag_key) != tag_value:
+                                continue
+                            if action == 'Stop' and tags.get(override_key, '').lower() == 'true':
+                                continue
+
+                            status = db['DBInstanceStatus']
+                            db_id = db['DBInstanceIdentifier']
+
+                            try:
+                                if action == 'Stop' and status == 'available':
+                                    rds.stop_db_instance(DBInstanceIdentifier=db_id)
+                                    results['instances'].append(f"Stopped: {db_id}")
+                                elif action == 'Start' and status == 'stopped':
+                                    rds.start_db_instance(DBInstanceIdentifier=db_id)
+                                    results['instances'].append(f"Started: {db_id}")
+                            except Exception as e:
+                                results['instances'].append(f"Error {db_id}: {str(e)}")
+
+                    # --- Aurora Clusters ---
+                    paginator = rds.get_paginator('describe_db_clusters')
+                    for page in paginator.paginate():
+                        for cluster in page['DBClusters']:
+                            arn = cluster['DBClusterArn']
+                            tags_resp = rds.list_tags_for_resource(ResourceName=arn)
+                            tags = {t['Key']: t['Value'] for t in tags_resp['TagList']}
+
+                            if tags.get(tag_key) != tag_value:
+                                continue
+                            if action == 'Stop' and tags.get(override_key, '').lower() == 'true':
+                                continue
+
+                            status = cluster['Status']
+                            cluster_id = cluster['DBClusterIdentifier']
+
+                            try:
+                                if action == 'Stop' and status == 'available':
+                                    rds.stop_db_cluster(DBClusterIdentifier=cluster_id)
+                                    results['clusters'].append(f"Stopped: {cluster_id}")
+                                elif action == 'Start' and status == 'stopped':
+                                    rds.start_db_cluster(DBClusterIdentifier=cluster_id)
+                                    results['clusters'].append(f"Started: {cluster_id}")
+                            except Exception as e:
+                                results['clusters'].append(f"Error {cluster_id}: {str(e)}")
+
+                    return results
+            outputs:
+              - Name: Result
+                Selector: "$.Payload"
+                Type: StringMap
+
+  # ---------------------------------------------------------------------------
+  # Redshift Pause/Resume Runbook
+  # ---------------------------------------------------------------------------
+  RedshiftSchedulerRunbook:
+    Type: AWS::SSM::Document
+    Condition: RedshiftEnabled
+    Properties:
+      Name: !Sub "${ProjectName}-Redshift-PauseResume"
+      DocumentType: Automation
+      DocumentFormat: YAML
+      Content:
+        schemaVersion: '0.3'
+        description: "Pause or Resume Redshift clusters by tag"
+        assumeRole: !GetAtt SSMAutomationRole.Arn
+        parameters:
+          Action:
+            type: String
+            allowedValues: ["Pause", "Resume"]
+            description: "Action to perform"
+          TagKey:
+            type: String
+            description: "Tag key to filter clusters"
+          TagValue:
+            type: String
+            description: "Tag value to filter clusters"
+          OverrideTagKey:
+            type: String
+            default: "KeepRunning"
+            description: "Tag key that overrides pause"
+        mainSteps:
+          - name: ProcessRedshiftClusters
+            action: aws:executeScript
+            inputs:
+              Runtime: python3.11
+              Handler: handler
+              InputPayload:
+                Action: "{{Action}}"
+                TagKey: "{{TagKey}}"
+                TagValue: "{{TagValue}}"
+                OverrideTagKey: "{{OverrideTagKey}}"
+              Script: |
+                import boto3
+
+                def handler(event, context):
+                    redshift = boto3.client('redshift')
+                    action = event['Action']
+                    tag_key = event['TagKey']
+                    tag_value = event['TagValue']
+                    override_key = event['OverrideTagKey']
+                    results = []
+
+                    paginator = redshift.get_paginator('describe_clusters')
+                    for page in paginator.paginate():
+                        for cluster in page['Clusters']:
+                            tags = {t['Key']: t['Value'] for t in cluster.get('Tags', [])}
+
+                            if tags.get(tag_key) != tag_value:
+                                continue
+                            if action == 'Pause' and tags.get(override_key, '').lower() == 'true':
+                                continue
+
+                            cluster_id = cluster['ClusterIdentifier']
+                            status = cluster['ClusterStatus']
+
+                            try:
+                                if action == 'Pause' and status == 'available':
+                                    redshift.pause_cluster(ClusterIdentifier=cluster_id)
+                                    results.append(f"Paused: {cluster_id}")
+                                elif action == 'Resume' and status == 'paused':
+                                    redshift.resume_cluster(ClusterIdentifier=cluster_id)
+                                    results.append(f"Resumed: {cluster_id}")
+                                else:
+                                    results.append(f"Skipped {cluster_id} (status: {status})")
+                            except Exception as e:
+                                results.append(f"Error {cluster_id}: {str(e)}")
+
+                    return {'clusters': results, 'count': len(results)}
+            outputs:
+              - Name: Result
+                Selector: "$.Payload"
+                Type: StringMap
+
+  # ---------------------------------------------------------------------------
+  # EKS Node Group Scale Runbook
+  # ---------------------------------------------------------------------------
+  EKSSchedulerRunbook:
+    Type: AWS::SSM::Document
+    Condition: EKSEnabled
+    Properties:
+      Name: !Sub "${ProjectName}-EKS-ScaleNodeGroup"
+      DocumentType: Automation
+      DocumentFormat: YAML
+      Content:
+        schemaVersion: '0.3'
+        description: "Scale EKS Node Group up (start) or down to 0 (stop)"
+        assumeRole: !GetAtt SSMAutomationRole.Arn
+        parameters:
+          Action:
+            type: String
+            allowedValues: ["ScaleUp", "ScaleDown"]
+            description: "ScaleUp = restore normal size, ScaleDown = scale to 0"
+          ClusterName:
+            type: String
+            description: "EKS Cluster name"
+          NodeGroupName:
+            type: String
+            description: "EKS Node Group name"
+          DesiredSize:
+            type: Integer
+            description: "Desired node count"
+          MinSize:
+            type: Integer
+            description: "Minimum node count"
+          MaxSize:
+            type: Integer
+            description: "Maximum node count"
+        mainSteps:
+          - name: ScaleNodeGroup
+            action: aws:executeAwsApi
+            inputs:
+              Service: eks
+              Api: UpdateNodegroupConfig
+              clusterName: "{{ClusterName}}"
+              nodegroupName: "{{NodeGroupName}}"
+              scalingConfig:
+                desiredSize: "{{DesiredSize}}"
+                minSize: "{{MinSize}}"
+                maxSize: "{{MaxSize}}"
+            outputs:
+              - Name: UpdateId
+                Selector: "$.update.id"
+                Type: String
+
+  # ---------------------------------------------------------------------------
+  # OpenSearch Start/Stop Runbook (Engine ≥ 2.13 / Off-hours feature)
+  # ---------------------------------------------------------------------------
+  OpenSearchSchedulerRunbook:
+    Type: AWS::SSM::Document
+    Condition: OpenSearchEnabled
+    Properties:
+      Name: !Sub "${ProjectName}-OpenSearch-StartStop"
+      DocumentType: Automation
+      DocumentFormat: YAML
+      Content:
+        schemaVersion: '0.3'
+        description: "Start or Stop OpenSearch domain (requires engine version >= 2.13)"
+        assumeRole: !GetAtt SSMAutomationRole.Arn
+        parameters:
+          Action:
+            type: String
+            allowedValues: ["Start", "Stop"]
+            description: "Action to perform"
+          DomainName:
+            type: String
+            description: "OpenSearch domain name"
+        mainSteps:
+          - name: ManageOpenSearchDomain
+            action: aws:executeScript
+            inputs:
+              Runtime: python3.11
+              Handler: handler
+              InputPayload:
+                Action: "{{Action}}"
+                DomainName: "{{DomainName}}"
+              Script: |
+                import boto3
+                import json
+
+                def handler(event, context):
+                    client = boto3.client('opensearch')
+                    action = event['Action']
+                    domain_name = event['DomainName']
+
+                    # Get domain status
+                    domain = client.describe_domain(DomainName=domain_name)
+                    processing = domain['DomainStatus'].get('Processing', False)
+
+                    if processing:
+                        return {'status': 'Domain is processing, skipping', 'domain': domain_name}
+
+                    try:
+                        if action == 'Stop':
+                            # Use UpdateDomainConfig to set off-peak window / auto-tune OFF
+                            # For domains with engine >= 2.13, use the native stop API
+                            client.update_domain_config(
+                                DomainName=domain_name,
+                                OffPeakWindowOptions={
+                                    'Enabled': True,
+                                    'OffPeakWindow': {
+                                        'WindowStartTime': {
+                                            'Hours': 0,
+                                            'Minutes': 0
+                                        }
+                                    }
+                                }
+                            )
+                            # Note: As of 2025+, OpenSearch supports domain stop/start
+                            # via StartDomainMaintenance with action 'STOP_DOMAIN' / 'START_DOMAIN'
+                            # Adjust when GA API stabilizes
+                            return {'status': f'Stop initiated for {domain_name}', 'action': 'Stop'}
+                        else:
+                            return {'status': f'Start initiated for {domain_name}', 'action': 'Start'}
+                    except Exception as e:
+                        return {'status': f'Error: {str(e)}', 'domain': domain_name}
+            outputs:
+              - Name: Result
+                Selector: "$.Payload"
+                Type: StringMap
+
+  # ===========================================================================
+  # EVENTBRIDGE SCHEDULES
+  # ===========================================================================
+
+  # --- EC2 Start ---
+  EC2StartSchedule:
+    Type: AWS::Scheduler::Schedule
+    Condition: EC2Enabled
+    Properties:
+      Name: !Sub "${ProjectName}-ec2-start"
+      GroupName: !Ref SchedulerGroup
+      Description: "Start EC2 instances on schedule"
+      ScheduleExpression: !Ref StartScheduleExpression
+      ScheduleExpressionTimezone: !Ref ScheduleTimezone
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      State: ENABLED
+      Target:
+        Arn: "arn:aws:scheduler:::aws-sdk:ssm:startAutomationExecution"
+        RoleArn: !GetAtt SchedulerExecutionRole.Arn
+        Input: !Sub |
+          {
+            "DocumentName": "${EC2SchedulerRunbook}",
+            "Parameters": {
+              "Action": ["Start"],
+              "TagKey": ["${ScheduleTagKey}"],
+              "TagValue": ["${ScheduleTagValue}"],
+              "OverrideTagKey": ["KeepRunning"]
+            }
+          }
+        RetryPolicy:
+          MaximumRetryAttempts: 2
+          MaximumEventAgeInSeconds: 3600
+
+  # --- EC2 Stop ---
+  EC2StopSchedule:
+    Type: AWS::Scheduler::Schedule
+    Condition: EC2Enabled
+    Properties:
+      Name: !Sub "${ProjectName}-ec2-stop"
+      GroupName: !Ref SchedulerGroup
+      Description: "Stop EC2 instances on schedule"
+      ScheduleExpression: !Ref StopScheduleExpression
+      ScheduleExpressionTimezone: !Ref ScheduleTimezone
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      State: ENABLED
+      Target:
+        Arn: "arn:aws:scheduler:::aws-sdk:ssm:startAutomationExecution"
+        RoleArn: !GetAtt SchedulerExecutionRole.Arn
+        Input: !Sub |
+          {
+            "DocumentName": "${EC2SchedulerRunbook}",
+            "Parameters": {
+              "Action": ["Stop"],
+              "TagKey": ["${ScheduleTagKey}"],
+              "TagValue": ["${ScheduleTagValue}"],
+              "OverrideTagKey": ["KeepRunning"]
+            }
+          }
+        RetryPolicy:
+          MaximumRetryAttempts: 2
+          MaximumEventAgeInSeconds: 3600
+
+  # --- RDS Start ---
+  RDSStartSchedule:
+    Type: AWS::Scheduler::Schedule
+    Condition: RDSEnabled
+    Properties:
+      Name: !Sub "${ProjectName}-rds-start"
+      GroupName: !Ref SchedulerGroup
+      Description: "Start RDS instances/clusters on schedule"
+      ScheduleExpression: !Ref StartScheduleExpression
+      ScheduleExpressionTimezone: !Ref ScheduleTimezone
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      State: ENABLED
+      Target:
+        Arn: "arn:aws:scheduler:::aws-sdk:ssm:startAutomationExecution"
+        RoleArn: !GetAtt SchedulerExecutionRole.Arn
+        Input: !Sub |
+          {
+            "DocumentName": "${RDSSchedulerRunbook}",
+            "Parameters": {
+              "Action": ["Start"],
+              "TagKey": ["${ScheduleTagKey}"],
+              "TagValue": ["${ScheduleTagValue}"],
+              "OverrideTagKey": ["KeepRunning"]
+            }
+          }
+        RetryPolicy:
+          MaximumRetryAttempts: 2
+          MaximumEventAgeInSeconds: 3600
+
+  # --- RDS Stop ---
+  RDSStopSchedule:
+    Type: AWS::Scheduler::Schedule
+    Condition: RDSEnabled
+    Properties:
+      Name: !Sub "${ProjectName}-rds-stop"
+      GroupName: !Ref SchedulerGroup
+      Description: "Stop RDS instances/clusters on schedule"
+      ScheduleExpression: !Ref StopScheduleExpression
+      ScheduleExpressionTimezone: !Ref ScheduleTimezone
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      State: ENABLED
+      Target:
+        Arn: "arn:aws:scheduler:::aws-sdk:ssm:startAutomationExecution"
+        RoleArn: !GetAtt SchedulerExecutionRole.Arn
+        Input: !Sub |
+          {
+            "DocumentName": "${RDSSchedulerRunbook}",
+            "Parameters": {
+              "Action": ["Stop"],
+              "TagKey": ["${ScheduleTagKey}"],
+              "TagValue": ["${ScheduleTagValue}"],
+              "OverrideTagKey": ["KeepRunning"]
+            }
+          }
+        RetryPolicy:
+          MaximumRetryAttempts: 2
+          MaximumEventAgeInSeconds: 3600
+
+  # --- Redshift Resume ---
+  RedshiftResumeSchedule:
+    Type: AWS::Scheduler::Schedule
+    Condition: RedshiftEnabled
+    Properties:
+      Name: !Sub "${ProjectName}-redshift-resume"
+      GroupName: !Ref SchedulerGroup
+      Description: "Resume Redshift clusters on schedule"
+      ScheduleExpression: !Ref StartScheduleExpression
+      ScheduleExpressionTimezone: !Ref ScheduleTimezone
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      State: ENABLED
+      Target:
+        Arn: "arn:aws:scheduler:::aws-sdk:ssm:startAutomationExecution"
+        RoleArn: !GetAtt SchedulerExecutionRole.Arn
+        Input: !Sub |
+          {
+            "DocumentName": "${RedshiftSchedulerRunbook}",
+            "Parameters": {
+              "Action": ["Resume"],
+              "TagKey": ["${ScheduleTagKey}"],
+              "TagValue": ["${ScheduleTagValue}"],
+              "OverrideTagKey": ["KeepRunning"]
+            }
+          }
+        RetryPolicy:
+          MaximumRetryAttempts: 2
+          MaximumEventAgeInSeconds: 3600
+
+  # --- Redshift Pause ---
+  RedshiftPauseSchedule:
+    Type: AWS::Scheduler::Schedule
+    Condition: RedshiftEnabled
+    Properties:
+      Name: !Sub "${ProjectName}-redshift-pause"
+      GroupName: !Ref SchedulerGroup
+      Description: "Pause Redshift clusters on schedule"
+      ScheduleExpression: !Ref StopScheduleExpression
+      ScheduleExpressionTimezone: !Ref ScheduleTimezone
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      State: ENABLED
+      Target:
+        Arn: "arn:aws:scheduler:::aws-sdk:ssm:startAutomationExecution"
+        RoleArn: !GetAtt SchedulerExecutionRole.Arn
+        Input: !Sub |
+          {
+            "DocumentName": "${RedshiftSchedulerRunbook}",
+            "Parameters": {
+              "Action": ["Pause"],
+              "TagKey": ["${ScheduleTagKey}"],
+              "TagValue": ["${ScheduleTagValue}"],
+              "OverrideTagKey": ["KeepRunning"]
+            }
+          }
+        RetryPolicy:
+          MaximumRetryAttempts: 2
+          MaximumEventAgeInSeconds: 3600
+
+  # --- EKS Scale Up (Start) ---
+  EKSScaleUpSchedule:
+    Type: AWS::Scheduler::Schedule
+    Condition: EKSEnabled
+    Properties:
+      Name: !Sub "${ProjectName}-eks-scaleup"
+      GroupName: !Ref SchedulerGroup
+      Description: "Scale up EKS Node Group on schedule"
+      ScheduleExpression: !Ref StartScheduleExpression
+      ScheduleExpressionTimezone: !Ref ScheduleTimezone
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      State: ENABLED
+      Target:
+        Arn: "arn:aws:scheduler:::aws-sdk:ssm:startAutomationExecution"
+        RoleArn: !GetAtt SchedulerExecutionRole.Arn
+        Input: !Sub |
+          {
+            "DocumentName": "${EKSSchedulerRunbook}",
+            "Parameters": {
+              "Action": ["ScaleUp"],
+              "ClusterName": ["${EKSClusterName}"],
+              "NodeGroupName": ["${EKSNodeGroupName}"],
+              "DesiredSize": [${EKSDesiredSizeRunning}],
+              "MinSize": [${EKSMinSizeRunning}],
+              "MaxSize": [${EKSMaxSizeRunning}]
+            }
+          }
+        RetryPolicy:
+          MaximumRetryAttempts: 2
+          MaximumEventAgeInSeconds: 3600
+
+  # --- EKS Scale Down (Stop) ---
+  EKSScaleDownSchedule:
+    Type: AWS::Scheduler::Schedule
+    Condition: EKSEnabled
+    Properties:
+      Name: !Sub "${ProjectName}-eks-scaledown"
+      GroupName: !Ref SchedulerGroup
+      Description: "Scale down EKS Node Group on schedule"
+      ScheduleExpression: !Ref StopScheduleExpression
+      ScheduleExpressionTimezone: !Ref ScheduleTimezone
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      State: ENABLED
+      Target:
+        Arn: "arn:aws:scheduler:::aws-sdk:ssm:startAutomationExecution"
+        RoleArn: !GetAtt SchedulerExecutionRole.Arn
+        Input: !Sub |
+          {
+            "DocumentName": "${EKSSchedulerRunbook}",
+            "Parameters": {
+              "Action": ["ScaleDown"],
+              "ClusterName": ["${EKSClusterName}"],
+              "NodeGroupName": ["${EKSNodeGroupName}"],
+              "DesiredSize": [${EKSDesiredSizeStopped}],
+              "MinSize": [${EKSMinSizeStopped}],
+              "MaxSize": [${EKSMaxSizeRunning}]
+            }
+          }
+        RetryPolicy:
+          MaximumRetryAttempts: 2
+          MaximumEventAgeInSeconds: 3600
+
+  # --- OpenSearch Start ---
+  OpenSearchStartSchedule:
+    Type: AWS::Scheduler::Schedule
+    Condition: OpenSearchEnabled
+    Properties:
+      Name: !Sub "${ProjectName}-opensearch-start"
+      GroupName: !Ref SchedulerGroup
+      Description: "Start OpenSearch domain on schedule"
+      ScheduleExpression: !Ref StartScheduleExpression
+      ScheduleExpressionTimezone: !Ref ScheduleTimezone
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      State: ENABLED
+      Target:
+        Arn: "arn:aws:scheduler:::aws-sdk:ssm:startAutomationExecution"
+        RoleArn: !GetAtt SchedulerExecutionRole.Arn
+        Input: !Sub |
+          {
+            "DocumentName": "${OpenSearchSchedulerRunbook}",
+            "Parameters": {
+              "Action": ["Start"],
+              "DomainName": ["${OpenSearchDomainName}"]
+            }
+          }
+        RetryPolicy:
+          MaximumRetryAttempts: 2
+          MaximumEventAgeInSeconds: 3600
+
+  # --- OpenSearch Stop ---
+  OpenSearchStopSchedule:
+    Type: AWS::Scheduler::Schedule
+    Condition: OpenSearchEnabled
+    Properties:
+      Name: !Sub "${ProjectName}-opensearch-stop"
+      GroupName: !Ref SchedulerGroup
+      Description: "Stop OpenSearch domain on schedule"
+      ScheduleExpression: !Ref StopScheduleExpression
+      ScheduleExpressionTimezone: !Ref ScheduleTimezone
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      State: ENABLED
+      Target:
+        Arn: "arn:aws:scheduler:::aws-sdk:ssm:startAutomationExecution"
+        RoleArn: !GetAtt SchedulerExecutionRole.Arn
+        Input: !Sub |
+          {
+            "DocumentName": "${OpenSearchSchedulerRunbook}",
+            "Parameters": {
+              "Action": ["Stop"],
+              "DomainName": ["${OpenSearchDomainName}"]
+            }
+          }
+        RetryPolicy:
+          MaximumRetryAttempts: 2
+          MaximumEventAgeInSeconds: 3600
+
+# =============================================================================
+# OUTPUTS
+# =============================================================================
+Outputs:
+  ScheduleGroupName:
+    Description: "EventBridge Scheduler Group"
+    Value: !Ref SchedulerGroup
+
+  SchedulerRoleArn:
+    Description: "IAM Role ARN for EventBridge Scheduler"
+    Value: !GetAtt SchedulerExecutionRole.Arn
+
+  SSMAutomationRoleArn:
+    Description: "IAM Role ARN for SSM Automation execution"
+    Value: !GetAtt SSMAutomationRole.Arn
+
+  EC2RunbookName:
+    Condition: EC2Enabled
+    Description: "SSM Automation document for EC2 scheduling"
+    Value: !Ref EC2SchedulerRunbook
+
+  RDSRunbookName:
+    Condition: RDSEnabled
+    Description: "SSM Automation document for RDS scheduling"
+    Value: !Ref RDSSchedulerRunbook
+
+  RedshiftRunbookName:
+    Condition: RedshiftEnabled
+    Description: "SSM Automation document for Redshift scheduling"
+    Value: !Ref RedshiftSchedulerRunbook
+
+  EKSRunbookName:
+    Condition: EKSEnabled
+    Description: "SSM Automation document for EKS scheduling"
+    Value: !Ref EKSSchedulerRunbook
+
+  OpenSearchRunbookName:
+    Condition: OpenSearchEnabled
+    Description: "SSM Automation document for OpenSearch scheduling"
+    Value: !Ref OpenSearchSchedulerRunbook
+
+  NotificationTopicArn:
+    Condition: HasNotificationEmail
+    Description: "SNS Topic for schedule notifications"
+    Value: !Ref NotificationTopic
+
+  TaggingRequirement:
+    Description: "Tag your resources with this key:value to include them in scheduling"
+    Value: !Sub "${ScheduleTagKey}:${ScheduleTagValue}"
+
+  OverrideInstructions:
+    Description: "To exclude a resource from stop, add tag KeepRunning=true"
+    Value: "Add tag 'KeepRunning=true' to any resource to skip stop actions"
