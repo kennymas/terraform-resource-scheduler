@@ -21,14 +21,17 @@ resource "aws_scheduler_schedule" "ec2_start" {
   }
 
   target {
-    arn      = "arn:aws:ssm:${local.region}:${local.account_id}:automation-definition/${aws_ssm_document.ec2_scheduler[0].name}"
+    arn      = "arn:aws:scheduler:::aws-sdk:ssm:startAutomationExecution"
     role_arn = aws_iam_role.scheduler_execution.arn
 
     input = jsonencode({
-      Action         = ["Start"]
-      TagKey         = [var.schedule_tag_key]
-      TagValue       = [var.schedule_tag_value]
-      OverrideTagKey = [var.override_tag_key]
+      DocumentName = aws_ssm_document.ec2_scheduler[0].name
+      Parameters = {
+        Action         = ["Start"]
+        TagKey         = [var.schedule_tag_key]
+        TagValue       = [var.schedule_tag_value]
+        OverrideTagKey = [var.override_tag_key]
+      }
     })
 
     retry_policy {
@@ -53,14 +56,17 @@ resource "aws_scheduler_schedule" "ec2_stop" {
   }
 
   target {
-    arn      = "arn:aws:ssm:${local.region}:${local.account_id}:automation-definition/${aws_ssm_document.ec2_scheduler[0].name}"
+    arn      = "arn:aws:scheduler:::aws-sdk:ssm:startAutomationExecution"
     role_arn = aws_iam_role.scheduler_execution.arn
 
     input = jsonencode({
-      Action         = ["Stop"]
-      TagKey         = [var.schedule_tag_key]
-      TagValue       = [var.schedule_tag_value]
-      OverrideTagKey = [var.override_tag_key]
+      DocumentName = aws_ssm_document.ec2_scheduler[0].name
+      Parameters = {
+        Action         = ["Stop"]
+        TagKey         = [var.schedule_tag_key]
+        TagValue       = [var.schedule_tag_value]
+        OverrideTagKey = [var.override_tag_key]
+      }
     })
 
     retry_policy {
@@ -89,14 +95,17 @@ resource "aws_scheduler_schedule" "rds_start" {
   }
 
   target {
-    arn      = "arn:aws:ssm:${local.region}:${local.account_id}:automation-definition/${aws_ssm_document.rds_scheduler[0].name}"
+    arn      = "arn:aws:scheduler:::aws-sdk:ssm:startAutomationExecution"
     role_arn = aws_iam_role.scheduler_execution.arn
 
     input = jsonencode({
-      Action         = ["Start"]
-      TagKey         = [var.schedule_tag_key]
-      TagValue       = [var.schedule_tag_value]
-      OverrideTagKey = [var.override_tag_key]
+      DocumentName = aws_ssm_document.rds_scheduler[0].name
+      Parameters = {
+        Action         = ["Start"]
+        TagKey         = [var.schedule_tag_key]
+        TagValue       = [var.schedule_tag_value]
+        OverrideTagKey = [var.override_tag_key]
+      }
     })
 
     retry_policy {
@@ -121,14 +130,17 @@ resource "aws_scheduler_schedule" "rds_stop" {
   }
 
   target {
-    arn      = "arn:aws:ssm:${local.region}:${local.account_id}:automation-definition/${aws_ssm_document.rds_scheduler[0].name}"
+    arn      = "arn:aws:scheduler:::aws-sdk:ssm:startAutomationExecution"
     role_arn = aws_iam_role.scheduler_execution.arn
 
     input = jsonencode({
-      Action         = ["Stop"]
-      TagKey         = [var.schedule_tag_key]
-      TagValue       = [var.schedule_tag_value]
-      OverrideTagKey = [var.override_tag_key]
+      DocumentName = aws_ssm_document.rds_scheduler[0].name
+      Parameters = {
+        Action         = ["Stop"]
+        TagKey         = [var.schedule_tag_key]
+        TagValue       = [var.schedule_tag_value]
+        OverrideTagKey = [var.override_tag_key]
+      }
     })
 
     retry_policy {
@@ -157,14 +169,17 @@ resource "aws_scheduler_schedule" "redshift_resume" {
   }
 
   target {
-    arn      = "arn:aws:ssm:${local.region}:${local.account_id}:automation-definition/${aws_ssm_document.redshift_scheduler[0].name}"
+    arn      = "arn:aws:scheduler:::aws-sdk:ssm:startAutomationExecution"
     role_arn = aws_iam_role.scheduler_execution.arn
 
     input = jsonencode({
-      Action         = ["Resume"]
-      TagKey         = [var.schedule_tag_key]
-      TagValue       = [var.schedule_tag_value]
-      OverrideTagKey = [var.override_tag_key]
+      DocumentName = aws_ssm_document.redshift_scheduler[0].name
+      Parameters = {
+        Action         = ["Resume"]
+        TagKey         = [var.schedule_tag_key]
+        TagValue       = [var.schedule_tag_value]
+        OverrideTagKey = [var.override_tag_key]
+      }
     })
 
     retry_policy {
@@ -189,14 +204,17 @@ resource "aws_scheduler_schedule" "redshift_pause" {
   }
 
   target {
-    arn      = "arn:aws:ssm:${local.region}:${local.account_id}:automation-definition/${aws_ssm_document.redshift_scheduler[0].name}"
+    arn      = "arn:aws:scheduler:::aws-sdk:ssm:startAutomationExecution"
     role_arn = aws_iam_role.scheduler_execution.arn
 
     input = jsonencode({
-      Action         = ["Pause"]
-      TagKey         = [var.schedule_tag_key]
-      TagValue       = [var.schedule_tag_value]
-      OverrideTagKey = [var.override_tag_key]
+      DocumentName = aws_ssm_document.redshift_scheduler[0].name
+      Parameters = {
+        Action         = ["Pause"]
+        TagKey         = [var.schedule_tag_key]
+        TagValue       = [var.schedule_tag_value]
+        OverrideTagKey = [var.override_tag_key]
+      }
     })
 
     retry_policy {
@@ -225,16 +243,19 @@ resource "aws_scheduler_schedule" "eks_scale_up" {
   }
 
   target {
-    arn      = "arn:aws:ssm:${local.region}:${local.account_id}:automation-definition/${aws_ssm_document.eks_scheduler[0].name}"
+    arn      = "arn:aws:scheduler:::aws-sdk:ssm:startAutomationExecution"
     role_arn = aws_iam_role.scheduler_execution.arn
 
     input = jsonencode({
-      Action        = ["ScaleUp"]
-      ClusterName   = [var.eks_cluster_name]
-      NodeGroupName = [var.eks_node_group_name]
-      DesiredSize   = [var.eks_desired_size_running]
-      MinSize       = [var.eks_min_size_running]
-      MaxSize       = [var.eks_max_size_running]
+      DocumentName = aws_ssm_document.eks_scheduler[0].name
+      Parameters = {
+        Action        = ["ScaleUp"]
+        ClusterName   = [var.eks_cluster_name]
+        NodeGroupName = [var.eks_node_group_name]
+        DesiredSize   = [var.eks_desired_size_running]
+        MinSize       = [var.eks_min_size_running]
+        MaxSize       = [var.eks_max_size_running]
+      }
     })
 
     retry_policy {
@@ -259,16 +280,19 @@ resource "aws_scheduler_schedule" "eks_scale_down" {
   }
 
   target {
-    arn      = "arn:aws:ssm:${local.region}:${local.account_id}:automation-definition/${aws_ssm_document.eks_scheduler[0].name}"
+    arn      = "arn:aws:scheduler:::aws-sdk:ssm:startAutomationExecution"
     role_arn = aws_iam_role.scheduler_execution.arn
 
     input = jsonencode({
-      Action        = ["ScaleDown"]
-      ClusterName   = [var.eks_cluster_name]
-      NodeGroupName = [var.eks_node_group_name]
-      DesiredSize   = [var.eks_desired_size_stopped]
-      MinSize       = [var.eks_min_size_stopped]
-      MaxSize       = [var.eks_max_size_running]
+      DocumentName = aws_ssm_document.eks_scheduler[0].name
+      Parameters = {
+        Action        = ["ScaleDown"]
+        ClusterName   = [var.eks_cluster_name]
+        NodeGroupName = [var.eks_node_group_name]
+        DesiredSize   = [var.eks_desired_size_stopped]
+        MinSize       = [var.eks_min_size_stopped]
+        MaxSize       = [var.eks_max_size_running]
+      }
     })
 
     retry_policy {
@@ -297,12 +321,15 @@ resource "aws_scheduler_schedule" "opensearch_start" {
   }
 
   target {
-    arn      = "arn:aws:ssm:${local.region}:${local.account_id}:automation-definition/${aws_ssm_document.opensearch_scheduler[0].name}"
+    arn      = "arn:aws:scheduler:::aws-sdk:ssm:startAutomationExecution"
     role_arn = aws_iam_role.scheduler_execution.arn
 
     input = jsonencode({
-      Action     = ["Start"]
-      DomainName = [var.opensearch_domain_name]
+      DocumentName = aws_ssm_document.opensearch_scheduler[0].name
+      Parameters = {
+        Action     = ["Start"]
+        DomainName = [var.opensearch_domain_name]
+      }
     })
 
     retry_policy {
@@ -327,12 +354,15 @@ resource "aws_scheduler_schedule" "opensearch_stop" {
   }
 
   target {
-    arn      = "arn:aws:ssm:${local.region}:${local.account_id}:automation-definition/${aws_ssm_document.opensearch_scheduler[0].name}"
+    arn      = "arn:aws:scheduler:::aws-sdk:ssm:startAutomationExecution"
     role_arn = aws_iam_role.scheduler_execution.arn
 
     input = jsonencode({
-      Action     = ["Stop"]
-      DomainName = [var.opensearch_domain_name]
+      DocumentName = aws_ssm_document.opensearch_scheduler[0].name
+      Parameters = {
+        Action     = ["Stop"]
+        DomainName = [var.opensearch_domain_name]
+      }
     })
 
     retry_policy {
